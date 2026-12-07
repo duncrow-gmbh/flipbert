@@ -1,16 +1,58 @@
-<?php 
-use Contao\FilesModel; 
+<?php
+use Contao\FilesModel;
+use Contao\Environment;
+use Contao\StringUtil;
+
+$metaTitle = $this->flipbook->metaTitle ?: $this->flipbook->title;
+$metaDescription = (string) $this->flipbook->metaDescription;
+$metaAuthor = (string) $this->flipbook->metaAuthor;
+
+$thumbnailFile = $this->flipbook->thumbnail ? FilesModel::findByUuid($this->flipbook->thumbnail) : null;
+$thumbnailUrl = $thumbnailFile ? Environment::get('url') . '/' . $thumbnailFile->path : null;
+
+// Structured data (schema.org) - a generic "CreativeWork" rather than
+// "Book" specifically, since a flipbook here can be a catalogue, brochure
+// or magazine just as much as an actual book.
+$structuredData = array_filter([
+    '@context' => 'https://schema.org',
+    '@type' => 'CreativeWork',
+    'name' => $metaTitle,
+    'description' => $metaDescription ?: null,
+    'author' => $metaAuthor ? ['@type' => 'Person', 'name' => $metaAuthor] : null,
+    'image' => $thumbnailUrl,
+    'url' => Environment::get('uri'),
+]);
 ?>
 <?php if($this->cssID){ ?>
     <div <?= $this->cssID ?> class="flibook-container">
 <?php } ?>
+<?php if ($metaTitle || $metaDescription || $metaAuthor): ?>
+    <?php /*
+        Accessible text alternative: the flipbook viewer below (dflip.js)
+        renders its pages onto a canvas, which has no text content a
+        screen reader can read at all. This is NOT the project's existing
+        ".invisible" class (that one is "visibility: hidden", which hides
+        content from screen readers too, not just visually - the wrong
+        technique for exactly this purpose) - the inline style below is
+        the standard WCAG "visually hidden, but still in the accessibility
+        tree" pattern instead.
+    */ ?>
+    <div style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;">
+        <?php if ($metaTitle): ?><h2><?= StringUtil::specialchars($metaTitle) ?></h2><?php endif; ?>
+        <?php if ($metaAuthor): ?><p><?= StringUtil::specialchars($metaAuthor) ?></p><?php endif; ?>
+        <?php if ($metaDescription): ?><p><?= StringUtil::specialchars($metaDescription) ?></p><?php endif; ?>
+    </div>
+<?php endif; ?>
+<?php if ($structuredData): ?>
+    <script type="application/ld+json"><?= str_replace('</', '<\/', json_encode($structuredData, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)) ?></script>
+<?php endif; ?>
 <div
     class="flipbook <?= $this->class ?>"
     data-source="/<?= FilesModel::findByUuid($this->flipbook->pdf)->path ?>"
     data-controlsposition="<?= $this->duncrowFlipbookControlbarPosition ?>"
     data-ratio="<?= $this->duncrowRatio ?>"
     data-ratio-custom="<?= $this->duncrowRatioCustom ?>"
-    
+
     data-height="<?= $this->duncrowFlipbookHeight ?>"
     data-backgroundcolor="<?= $this->duncrowFlipbookBackgroundColor ?>"
     data-hiddenControlElements="<?php if(is_array(unserialize($this->duncrowFlipbookHiddenControlElements))): ?><?= implode(',', unserialize($this->duncrowFlipbookHiddenControlElements)) ?><?php endif; ?>"

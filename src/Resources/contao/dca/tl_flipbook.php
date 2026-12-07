@@ -10,8 +10,11 @@ use Contao\Backend;
 use Contao\Input;
 use Contao\Message;
 use Contao\StringUtil;
+use Contao\System;
 use Contao\DataContainer;
 use Contao\Image;
+use DuncrowGmbh\Flipbert\Licence\FlipbertLicenceService;
+use DuncrowGmbh\Flipbert\Security\FlipbookSeal;
 
 $GLOBALS['TL_DCA']['tl_flipbook'] = array
 (
@@ -23,13 +26,17 @@ $GLOBALS['TL_DCA']['tl_flipbook'] = array
         'switchToEdit' => true,
         'enableVersioning' => true,
         'onsubmit_callback' => array(
-            array('tl_flipbook', 'generateAlias')
+            array('tl_flipbook', 'generateAlias'),
+            array('tl_flipbook', 'sealFlipbook'),
         ),
         'ondelete_callback' => array(
             array('tl_flipbook', 'deleteOnServer')
         ),
         'onload_callback' => array(
-            array('tl_flipbook', 'showLicenseHint')
+            array('tl_flipbook', 'lockIfOverQuota'),
+            array('tl_flipbook', 'showLicenseHint'),
+            array('tl_flipbook', 'disableFieldsIfLicenceInvalid'),
+            array('tl_flipbook', 'blockCreateIfQuotaReached'),
         ),
         'sql' => array
         (
@@ -102,6 +109,7 @@ $GLOBALS['TL_DCA']['tl_flipbook'] = array
     (
         'default' => '
 			{general_legend},title,alias,pdf,thumbnail;
+			{seo_legend},metaTitle,metaDescription,metaAuthor;
 			{published_legend},published,start,stop;
 		',
     ),
@@ -147,7 +155,7 @@ $GLOBALS['TL_DCA']['tl_flipbook'] = array
             'label' => &$GLOBALS['TL_LANG']['tl_flipbook']['flipbook_id'],
             'exclude' => true,
             'inputType' => 'text',
-            'eval' => array('maxlength' => 10, 'rgxp' => 'natural'),
+            'eval' => array('maxlength' => 10, 'rgxp' => 'natural', 'doNotCopy' => true),
             'sql' => "int(10) unsigned NOT NULL default '0'"
         ),
         'pdf' => array
@@ -155,8 +163,19 @@ $GLOBALS['TL_DCA']['tl_flipbook'] = array
             'label' => &$GLOBALS['TL_LANG']['tl_flipbook']['pdf'],
             'exclude' => true,
             'inputType' => 'fileTree',
+            'save_callback' => array(
+                array('tl_flipbook', 'blockIfLicenceInvalid'),
+            ),
             'eval' => array('mandatory' => true, 'fieldType' => 'radio', 'files' => true, 'filesOnly' => true, 'tl_class' => 'clr w50', 'extensions' => 'pdf'),
             'sql' => "blob NULL"
+        ),
+        // Proof that the PDF was set through a licensed edit - while the
+        // licence is invalid, the website only shows flipbooks whose seal
+        // still matches. See DuncrowGmbh\Flipbert\Security\FlipbookSeal.
+        'licenceSeal' => array
+        (
+            'eval' => array('doNotShow' => true, 'doNotCopy' => true),
+            'sql' => "varchar(64) NOT NULL default ''"
         ),
         'thumbnail' => array
         (
@@ -166,11 +185,43 @@ $GLOBALS['TL_DCA']['tl_flipbook'] = array
             'eval' => array('mandatory' => false, 'fieldType' => 'radio', 'files' => true, 'filesOnly' => true, 'tl_class' => 'w50', 'extensions' => \Contao\Config::get('validImageTypes')),
             'sql' => "blob NULL"
         ),
+        // SEO / structured data (see duncrow_flipbook.html5's JSON-LD block
+        // and its visually-hidden accessible-text block) - all optional,
+        // falling back to "title" (metaTitle) or nothing (the others) when
+        // left blank, so existing flipbooks created before these fields
+        // existed keep working unchanged.
+        'metaTitle' => array
+        (
+            'label' => &$GLOBALS['TL_LANG']['tl_flipbook']['metaTitle'],
+            'exclude' => true,
+            'inputType' => 'text',
+            'eval' => array('maxlength' => 255, 'tl_class' => 'w50'),
+            'sql' => "varchar(255) NOT NULL default ''"
+        ),
+        'metaAuthor' => array
+        (
+            'label' => &$GLOBALS['TL_LANG']['tl_flipbook']['metaAuthor'],
+            'exclude' => true,
+            'inputType' => 'text',
+            'eval' => array('maxlength' => 255, 'tl_class' => 'w50'),
+            'sql' => "varchar(255) NOT NULL default ''"
+        ),
+        'metaDescription' => array
+        (
+            'label' => &$GLOBALS['TL_LANG']['tl_flipbook']['metaDescription'],
+            'exclude' => true,
+            'inputType' => 'textarea',
+            'eval' => array('style' => 'height:60px', 'tl_class' => 'clr'),
+            'sql' => "text NULL"
+        ),
         'published' => array
         (
             'label' => &$GLOBALS['TL_LANG']['tl_flipbook']['published'],
             'filter' => true,
             'inputType' => 'checkbox',
+            'save_callback' => array(
+                array('tl_flipbook', 'blockIfOverActiveQuota'),
+            ),
             'eval' => array('doNotCopy' => true, 'tl_class' => 'clr'),
             'sql' => "char(1) NOT NULL default ''"
         ),
@@ -197,6 +248,47 @@ $GLOBALS['TL_DCA']['tl_flipbook'] = array
 class tl_flipbook extends Backend
 {
 
+    /**
+     * onload_callback - more flipbooks exist than the licence allows (see
+     * FlipbertLicenceService::isOverQuota()): lock the whole module, only
+     * deleting stays possible. Without this, a site with 10 books on a
+     * 1-book licence could keep re-using them by swapping their PDFs.
+     *
+     * notEditable makes DC_Table refuse edit/editAll/overrideAll/toggle/
+     * create/copy on its own; the custom quick-toggle (toggleVisibility())
+     * bypasses DC_Table and is guarded separately. A blocked act= is turned
+     * into the lock message on the list instead of a bare "access denied".
+     */
+    public function lockIfOverQuota(DataContainer $dc): void
+    {
+        $licenceService = $this->getLicenceService();
+
+        // Invalid licence: locked completely (LicenceLockListener).
+        if ($licenceService->isLocked() || !$licenceService->isOverQuota()) {
+            return;
+        }
+
+        $GLOBALS['TL_DCA']['tl_flipbook']['config']['notEditable'] = true;
+        $GLOBALS['TL_DCA']['tl_flipbook']['config']['notCreatable'] = true;
+        $GLOBALS['TL_DCA']['tl_flipbook']['config']['notCopyable'] = true;
+
+        // Hide the buttons that would only lead to an error now.
+        unset(
+            $GLOBALS['TL_DCA']['tl_flipbook']['list']['operations']['edit'],
+            $GLOBALS['TL_DCA']['tl_flipbook']['list']['operations']['toggle'],
+        );
+
+        if ($_POST) {
+            return;
+        }
+
+        Message::addError($licenceService->getOverQuotaMessage());
+
+        if (\in_array(Input::get('act'), array('edit', 'editAll', 'overrideAll', 'toggle', 'create', 'copy', 'copyAll'), true) || Input::get('tid')) {
+            $this->redirect(System::getContainer()->get('router')->generate('contao_backend', array('do' => Input::get('do'))));
+        }
+    }
+
     public function showLicenseHint($dc)
     {
         if ($_POST || Input::get('act') != 'edit') {
@@ -204,6 +296,117 @@ class tl_flipbook extends Backend
         }
 
         Message::addInfo($GLOBALS['TL_LANG']['tl_flipbook']['fillLicense']);
+    }
+
+    /**
+     * Disables the "pdf"/"title" fields (add/edit) while editing isn't
+     * allowed although the licence is valid - i.e. its first check is still
+     * running. An invalid licence locks the whole module instead
+     * (LicenceLockListener).
+     */
+    public function disableFieldsIfLicenceInvalid(DataContainer $dc): void
+    {
+        if ($this->getLicenceService()->isLocked() || $this->getLicenceService()->isEditingAllowed()) {
+            return;
+        }
+
+        Message::addError($this->getLicenceService()->getEditingBlockedMessage());
+
+        foreach (array('title', 'pdf', 'thumbnail') as $fieldName) {
+            $GLOBALS['TL_DCA']['tl_flipbook']['fields'][$fieldName]['eval']['disabled'] = true;
+        }
+    }
+
+    /**
+     * save_callback on "pdf" - hard stop even if the form was somehow
+     * submitted anyway (e.g. a direct POST bypassing the disabled fields
+     * above).
+     */
+    public function blockIfLicenceInvalid($varValue, DataContainer $dc)
+    {
+        if (!$this->getLicenceService()->isEditingAllowed()) {
+            throw new \Exception($this->getLicenceService()->getEditingBlockedMessage());
+        }
+
+        return $varValue;
+    }
+
+    /**
+     * onsubmit_callback - a save that got this far was a licensed edit (the
+     * save_callbacks above refuse anything else): (re)seal the flipbook's
+     * PDF, see FlipbookSeal.
+     */
+    public function sealFlipbook(DataContainer $dc): void
+    {
+        if ($this->getLicenceService()->isEditingAllowed()) {
+            System::getContainer()->get(FlipbookSeal::class)->seal((int) $dc->id);
+        }
+    }
+
+    /**
+     * onload_callback - no new flipbooks once the licence's book quota
+     * (licence-studio's tl_dc_ls_license.maxItems) is used up, counting ALL
+     * entries (see FlipbertLicenceService::canCreateFlipbook()), or while
+     * the licence isn't valid at all. Hides the "new" button via
+     * notCreatable/notCopyable, and turns a direct act=create/copy URL into
+     * an error message instead of DC_Table's bare "access denied".
+     */
+    public function blockCreateIfQuotaReached(DataContainer $dc): void
+    {
+        $licenceService = $this->getLicenceService();
+
+        // Already locked with its own message (see lockIfOverQuota() and
+        // LicenceLockListener).
+        if ($licenceService->canCreateFlipbook() || $licenceService->isOverQuota() || $licenceService->isLocked()) {
+            return;
+        }
+
+        $GLOBALS['TL_DCA']['tl_flipbook']['config']['notCreatable'] = true;
+        $GLOBALS['TL_DCA']['tl_flipbook']['config']['notCopyable'] = true;
+
+        $message = $licenceService->isEditingAllowed()
+            ? sprintf($GLOBALS['TL_LANG']['tl_flipbook']['createQuotaReached'], $licenceService->getMaxItems())
+            : $licenceService->getEditingBlockedMessage();
+
+        if (\in_array(Input::get('act'), array('create', 'copy'), true)) {
+            Message::addError($message);
+            $this->redirect($this->getReferer());
+        }
+
+        if (!$_POST && !Input::get('act')) {
+            Message::addInfo($message);
+        }
+    }
+
+    /**
+     * save_callback on "published" - the actual enforcement of the
+     * active-book quota. Entries can be created without limit; only
+     * setting "published" to true while already at/over the quota is
+     * blocked. A licence with no quota configured (maxItems 0, see
+     * FlipbertLicenceService::getMaxItems()) never blocks anything here -
+     * that's the same "not configured = unlimited" default every existing
+     * licence has until a product with an item quota is actually involved.
+     */
+    public function blockIfOverActiveQuota($varValue, DataContainer $dc)
+    {
+        if ('1' !== (string) $varValue) {
+            return $varValue;
+        }
+
+        $licenceService = $this->getLicenceService();
+        $maxItems = $licenceService->getMaxItems();
+
+        if ($maxItems > 0 && $licenceService->getActiveFlipbookCount((int) $dc->id) >= $maxItems) {
+            throw new \Exception(sprintf($GLOBALS['TL_LANG']['tl_flipbook']['activeQuotaReachedBlock'], $maxItems));
+        }
+
+        return $varValue;
+    }
+
+
+    private function getLicenceService(): FlipbertLicenceService
+    {
+        return System::getContainer()->get(FlipbertLicenceService::class);
     }
 
     /**
@@ -241,7 +444,7 @@ class tl_flipbook extends Backend
      * @param boolean $blnVisible
      * @param DataContainer|null $dc
      */
-    public function toggleVisibility(int $intId, bool $blnVisible, DataContainer $dc = null)
+    public function toggleVisibility(int $intId, bool $blnVisible, ?DataContainer $dc = null)
     {
         // Set the ID and action
         Input::setGet('id', $intId);
@@ -249,6 +452,27 @@ class tl_flipbook extends Backend
 
         if ($dc) {
             $dc->id = $intId; // see #8043
+        }
+
+        // This "quick toggle" link updates the database directly, bypassing
+        // the "published" field's own save_callback (blockIfOverActiveQuota)
+        // entirely - the same active-book quota needs enforcing here too.
+        $licenceService = $this->getLicenceService();
+
+        // Locked module (see lockIfOverQuota()) - neither publishing nor
+        // unpublishing until enough flipbooks are deleted.
+        if ($licenceService->isOverQuota()) {
+            Message::addError($licenceService->getOverQuotaMessage());
+            $this->redirect($this->getReferer());
+        }
+
+        if ($blnVisible) {
+            $maxItems = $licenceService->getMaxItems();
+
+            if ($maxItems > 0 && $licenceService->getActiveFlipbookCount($intId) >= $maxItems) {
+                Message::addError(sprintf($GLOBALS['TL_LANG']['tl_flipbook']['activeQuotaReachedBlock'], $maxItems));
+                $this->redirect($this->getReferer());
+            }
         }
 
         // Update the database
@@ -304,8 +528,19 @@ class tl_flipbook extends Backend
 
     public function createOnServer($varValue, DataContainer $dc)
     {
+        if (!$this->getLicenceService()->isEditingAllowed()) {
+            throw new \Exception($this->getLicenceService()->getEditingBlockedMessage());
+        }
 
-        $license = $GLOBALS['TL_CONFIG']['license'];
+
+        $license = (string) ($GLOBALS['TL_CONFIG']['license'] ?? '');
+
+        // The old flipbert.at registration only runs for installations that
+        // still have its key - otherwise the duncrow.com licence above is the
+        // only check (the flipbook renders locally either way)
+        if ('' === $license) {
+            return $varValue;
+        }
 
         $params = [
             'title' => $varValue,
@@ -318,10 +553,16 @@ class tl_flipbook extends Backend
 
         $server = $GLOBALS['TL_CONFIG']['server'] . '/create';
 
-        $client = new Client();
-        $response = $client->request('GET', $server, [
-            'query' => $params
-        ]);
+        $client = new Client(['timeout' => 10, 'connect_timeout' => 5]);
+
+        try {
+            $response = $client->request('GET', $server, [
+                'query' => $params
+            ]);
+        } catch (GuzzleException $exception) {
+            // Without the full response body - a server error page would be dumped into the form
+            throw new \Exception(sprintf('Der Flipbook-Server (%s) ist gerade nicht erreichbar oder meldet einen Fehler - bitte später erneut versuchen.', $GLOBALS['TL_CONFIG']['server']), 0, $exception);
+        }
 
         $response = json_decode($response->getBody()->getContents());
 
@@ -341,10 +582,14 @@ class tl_flipbook extends Backend
      */
     public function deleteOnServer(DataContainer $dc)
     {
+        // Never registered on the old flipbert.at server
+        if (!$dc->activeRecord?->flipbook_id) {
+            return;
+        }
 
         $server = $GLOBALS['TL_CONFIG']['server'] . '/delete';
 
-        $client = new Client();
+        $client = new Client(['timeout' => 10, 'connect_timeout' => 5]);
 
         try {
             $response = $client->request('GET', $server, [

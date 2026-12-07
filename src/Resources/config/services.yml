@@ -5,3 +5,37 @@ services:
 
   DuncrowGmbh\Flipbert\Controller\ContentElement\FlipbookController: ~
   DuncrowGmbh\Flipbert\Controller\ContentElement\FlipbookRowController: ~
+  DuncrowGmbh\Flipbert\Controller\Backend\LicenceStatusPopupController: ~
+
+  # Automatic licence check: the indicator in the backend header that runs
+  # it, and the endpoint it calls (also the lock screen's "check" button).
+  DuncrowGmbh\Flipbert\EventListener\Menu\LicenceCheckMenuListener: ~
+  DuncrowGmbh\Flipbert\Controller\Backend\LicenceCheckController: ~
+
+  # #[AsCallback] on tl_flipbook: the lock screen of an invalid licence.
+  DuncrowGmbh\Flipbert\EventListener\DataContainer\LicenceLockListener: ~
+
+  # Public: tl_flipbook.php's legacy (non-service) DCA callbacks fetch this
+  # via System::getContainer()->get(...).
+  DuncrowGmbh\Flipbert\Licence\FlipbertLicenceService:
+    public: true
+    arguments:
+      $projectDir: '%kernel.project_dir%'
+      # Only exists when duncrow-gmbh/licence-test is installed - "@?" makes
+      # it null otherwise (see LicenceEndpointOverrideInterface).
+      $endpointOverride: '@?DuncrowGmbh\Flipbert\Licence\LicenceEndpointOverrideInterface'
+
+  # Public for the same reason (tl_flipbook::sealFlipbook()).
+  DuncrowGmbh\Flipbert\Security\FlipbookSeal:
+    public: true
+
+  DuncrowGmbh\Flipbert\Migration\FlipbookSealMigration: ~
+
+  # #[AsEventListener]/autoconfigure tags this as a kernel.event_listener
+  # automatically (same InteractiveLoginEvent pattern as
+  # ServiceDeskBundle's own InteractiveLoginSubscriber).
+  DuncrowGmbh\Flipbert\Security\LicenceLoginCheckListener: ~
+
+  # #[AsCallback] on tl_content (flipbook elements can't be saved while
+  # the licence and the published books don't match).
+  DuncrowGmbh\Flipbert\EventListener\DataContainer\FlipbookContentLicenceListener: ~

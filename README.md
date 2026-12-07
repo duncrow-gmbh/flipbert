@@ -74,3 +74,25 @@ Other changes that may affect custom CSS:
 ## Infos: 
 
 https://flipbert.at
+
+## Licensing
+
+Adding/editing flipbooks in this backend requires a valid duncrow.com
+Licence Studio key, pasted into **Flipbook settings → "Duncrow licence
+key"**. See [ARCHITECTURE.md](ARCHITECTURE.md) for how that check works
+and [src/Licence/README.md](src/Licence/README.md) for the reusable
+client kit itself. Existing flipbooks always keep displaying on the
+front end regardless of licence state — only adding/editing is gated.
+
+The licence also sets how many flipbooks may exist (the sum of its
+packages, e.g. Flipbert 1 + Flipbert 5 = 6). With more flipbooks than
+that, the flipbook module is locked until enough are deleted - or the
+licence is extended in the duncrow.com customer portal.
+
+## Testing the licence lifecycle
+
+All licence testing tools (the `flipbert:licence` command, the alternative
+licence server / skip-SSL settings, and a backend page with test buttons)
+live in **duncrow-gmbh/licence-test** - see its README.md. This bundle only
+offers the hook it plugs into (`Licence/LicenceEndpointOverrideInterface`);
+without that bundle every check goes to duncrow.com.
