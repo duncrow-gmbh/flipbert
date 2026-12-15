@@ -1,0 +1,5 @@
+# Not shipped to customers (Composer dist package)
+/.gitattributes         export-ignore
+/.gitignore             export-ignore
+/ARCHITECTURE.md        export-ignore
+/src/Licence/README.md  export-ignore

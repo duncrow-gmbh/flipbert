@@ -81,7 +81,9 @@ Adding/editing flipbooks in this backend requires a valid duncrow.com
 Licence Studio key, pasted into **Flipbook settings → "Duncrow licence
 key"**. See [ARCHITECTURE.md](ARCHITECTURE.md) for how that check works
 and [src/Licence/README.md](src/Licence/README.md) for the reusable
-client kit itself. Existing flipbooks always keep displaying on the
+client kit itself. An old flipbert.at key ("Licence key (old,
+flipbert.at)") is accepted too, after a check with the flipbert.at
+server. Existing flipbooks always keep displaying on the
 front end regardless of licence state — only adding/editing is gated.
 
 The licence also sets how many flipbooks may exist (the sum of its

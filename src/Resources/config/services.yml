@@ -5,12 +5,16 @@ services:
 
   DuncrowGmbh\Flipbert\Controller\ContentElement\FlipbookController: ~
   DuncrowGmbh\Flipbert\Controller\ContentElement\FlipbookRowController: ~
-  DuncrowGmbh\Flipbert\Controller\Backend\LicenceStatusPopupController: ~
+  # The tag makes the backend controllers public: Symfony 6.4 (Contao 5.3)
+  # does not do that for #[Route] classes by itself, only newer versions do.
+  DuncrowGmbh\Flipbert\Controller\Backend\LicenceStatusPopupController:
+    tags: ['controller.service_arguments']
 
   # Automatic licence check: the indicator in the backend header that runs
   # it, and the endpoint it calls (also the lock screen's "check" button).
   DuncrowGmbh\Flipbert\EventListener\Menu\LicenceCheckMenuListener: ~
-  DuncrowGmbh\Flipbert\Controller\Backend\LicenceCheckController: ~
+  DuncrowGmbh\Flipbert\Controller\Backend\LicenceCheckController:
+    tags: ['controller.service_arguments']
 
   # #[AsCallback] on tl_flipbook: the lock screen of an invalid licence.
   DuncrowGmbh\Flipbert\EventListener\DataContainer\LicenceLockListener: ~

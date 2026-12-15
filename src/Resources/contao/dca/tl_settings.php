@@ -5,6 +5,7 @@ use Contao\Image;
 use Contao\Message;
 use Contao\System;
 use DuncrowGmbh\Flipbert\Controller\Backend\LicenceStatusPopupController;
+use DuncrowGmbh\Flipbert\Licence\FlipbertLicenceService;
 use GuzzleHttp\Client;
 use GuzzleHttp\Exception\GuzzleException;
 
@@ -21,14 +22,7 @@ $GLOBALS['TL_DCA']['tl_settings']['fields']['license'] = array
     'eval'                    => array( 'maxlength' => 255, 'tl_class' => 'w50' )
 );
 
-$GLOBALS['TL_DCA']['tl_settings']['fields']['server'] = array
-(
-    'label'                   => &$GLOBALS['TL_LANG']['tl_settings']['flipbook']['server'],
-    'inputType'               => 'text',
-    'eval'                    => array( 'maxlength' => 255, 'tl_class' => 'w50', 'disabled' => true )
-);
-
-// Separate from "license"/"server" above (flipbert.at's own hosting
+// Separate from "license" above (flipbert.at's own hosting
 // licence) - this is the duncrow.com licence-studio token, checked by
 // DuncrowGmbh\Flipbert\Licence\FlipbertLicenceService.
 $GLOBALS['TL_DCA']['tl_settings']['fields']['duncrowLicenceKey'] = array
@@ -45,7 +39,7 @@ $GLOBALS['TL_DCA']['tl_settings']['fields']['duncrowLicenceKey'] = array
 // that used to live here are now in duncrow-gmbh/licence-test (its own
 // backend page) - a customer site without that bundle has no such switch.
 
-$GLOBALS['TL_DCA']['tl_settings']['palettes']['default'] .= ';{flipbook_legend:hide},license,server,duncrowLicenceKey;';
+$GLOBALS['TL_DCA']['tl_settings']['palettes']['default'] .= ';{flipbook_legend:hide},license,duncrowLicenceKey;';
 
 
 class duncrowFlipbook_tl_settings extends Backend {
@@ -61,7 +55,7 @@ class duncrowFlipbook_tl_settings extends Backend {
             'license' => $varValue
         ];
 
-        $server = $GLOBALS['TL_CONFIG']['server'].'/checkLicenses';
+        $server = FlipbertLicenceService::LEGACY_SERVER_URL.'/checkLicenses';
 
         $client = new GuzzleHttp\Client(['timeout' => 10, 'connect_timeout' => 5]);
 
@@ -72,7 +66,7 @@ class duncrowFlipbook_tl_settings extends Backend {
                 'query' => $params
             ]);
         } catch (GuzzleException $exception) {
-            Message::addInfo(sprintf('Der Lizenzschlüssel wurde gespeichert, konnte aber nicht geprüft werden - der Flipbook-Server (%s) ist gerade nicht erreichbar oder meldet einen Fehler.', $GLOBALS['TL_CONFIG']['server']));
+            Message::addInfo(sprintf('Der Lizenzschlüssel wurde gespeichert, konnte aber nicht geprüft werden - der Flipbook-Server (%s) ist gerade nicht erreichbar oder meldet einen Fehler.', FlipbertLicenceService::LEGACY_SERVER_URL));
 
             return $varValue;
         }

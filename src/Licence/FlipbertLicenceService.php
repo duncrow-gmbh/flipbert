@@ -29,6 +29,13 @@ final class FlipbertLicenceService
     private const PUBLIC_KEY_BASE64 = 'jhBeCN3vnr0xdJuigAmv2bIGRJorl6WItP9tZeqrTb4=';
     private const API_URL = 'https://duncrow.com/dc-ls-request';
 
+    /**
+     * The old flipbert.at server, for installations with an old key. A
+     * constant, not a setting: its answers are unsigned, so a configurable
+     * address would let any server approve any key.
+     */
+    public const LEGACY_SERVER_URL = 'https://flipbert.duncrow.com';
+
     // tl_dc_ls_package.product in the licence studio
     public const PRODUCT = 'flipbert';
 
@@ -120,13 +127,14 @@ final class FlipbertLicenceService
      * and cache clears.
      *
      * Public for duncrow-gmbh/licence-test - not used by normal application
-     * code. Defaults to the token saved in tl_settings.
+     * code. Defaults to the key saved in tl_settings.
      */
     public function getCachePath(string|null $bootstrapToken = null): string
     {
-        $bootstrapToken ??= $this->savedToken();
+        $bootstrapToken ??= $this->savedKey();
+        $url = $this->isLegacyKey($bootstrapToken) ? $this->legacyCheckUrl() : $this->apiUrl();
 
-        return $this->stateDir.'/flipbert_'.substr(hash('sha256', $this->apiUrl()."\n".$bootstrapToken), 0, 16).'.json';
+        return $this->stateDir.'/flipbert_'.substr(hash('sha256', $url."\n".$bootstrapToken), 0, 16).'.json';
     }
 
     /**
@@ -160,12 +168,14 @@ final class FlipbertLicenceService
      */
     public function getStatus(string|null $tokenOverride = null, string|null $domainOverride = null): LicenceStatus
     {
-        $bootstrapToken = $tokenOverride ?? $this->savedToken();
+        $bootstrapToken = $tokenOverride ?? $this->savedKey();
         $domain = $domainOverride ?? (string) ($_SERVER['SERVER_NAME'] ?? '');
 
-        return $this->statusMemo[$bootstrapToken."\n".$domain] ??= '' === $bootstrapToken
-            ? LicenceStatus::invalid('No licence key entered.')
-            : $this->client($bootstrapToken)->getStatus($domain, $bootstrapToken);
+        return $this->statusMemo[$bootstrapToken."\n".$domain] ??= match (true) {
+            '' === $bootstrapToken => LicenceStatus::invalid('No licence key entered.'),
+            $this->isLegacyKey($bootstrapToken) => $this->legacyClient($bootstrapToken)->getStatus(),
+            default => $this->client($bootstrapToken)->getStatus($domain, $bootstrapToken),
+        };
     }
 
     /**
@@ -177,7 +187,7 @@ final class FlipbertLicenceService
      */
     public function checkNow(string|null $tokenOverride = null, string|null $domainOverride = null): string
     {
-        $bootstrapToken = $tokenOverride ?? $this->savedToken();
+        $bootstrapToken = $tokenOverride ?? $this->savedKey();
 
         if ('' === $bootstrapToken) {
             return LicenceClient::CHECK_REJECTED;
@@ -185,7 +195,62 @@ final class FlipbertLicenceService
 
         $this->statusMemo = [];
 
+        if ($this->isLegacyKey($bootstrapToken)) {
+            return $this->legacyClient($bootstrapToken)->check($bootstrapToken);
+        }
+
         return $this->client($bootstrapToken)->check($domainOverride ?? (string) ($_SERVER['SERVER_NAME'] ?? ''), $bootstrapToken);
+    }
+
+    /**
+     * The key that counts: the duncrow.com one, otherwise an old flipbert.at
+     * key - normally from its own field, but customers also paste it into the
+     * duncrow.com field.
+     */
+    private function savedKey(): string
+    {
+        $key = $this->savedSetting('duncrowLicenceKey');
+
+        if ('' !== $key && !$this->isLegacyKey($key)) {
+            return $key;
+        }
+
+        return $this->savedSetting('license') ?: $key;
+    }
+
+    /**
+     * The saved key if it is an old flipbert.at one, otherwise ''.
+     */
+    public function getLegacyKey(): string
+    {
+        $key = $this->savedKey();
+
+        return $this->isLegacyKey($key) ? $key : '';
+    }
+
+    /**
+     * Every duncrow.com key starts with "eyJ" (a base64-encoded JSON object,
+     * see LicenceClient::verify()) - an incomplete one still counts as such
+     * and is reported as invalid. Old flipbert.at keys are short plain codes.
+     */
+    private function isLegacyKey(string $key): bool
+    {
+        return '' !== $key && !str_starts_with($key, 'eyJ');
+    }
+
+    private function legacyClient(string $key): LegacyLicenceClient
+    {
+        return new LegacyLicenceClient(
+            $this->endpointOverride?->isServerUnreachable() ? 'https://127.0.0.1:9/checkLicenses' : $this->legacyCheckUrl(),
+            new FileLicenceCache($this->getCachePath($key)),
+            self::CHECK_INTERVAL_DAYS,
+            self::OFFLINE_GRACE_DAYS,
+        );
+    }
+
+    private function legacyCheckUrl(): string
+    {
+        return self::LEGACY_SERVER_URL.'/checkLicenses';
     }
 
     /**
@@ -196,14 +261,14 @@ final class FlipbertLicenceService
      * fails on. Decoding here (rather than at save time) also covers any
      * value that ends up in tl_settings some other way.
      */
-    private function savedToken(): string
+    private function savedSetting(string $name): string
     {
-        return html_entity_decode((string) ($GLOBALS['TL_CONFIG']['duncrowLicenceKey'] ?? ''), ENT_QUOTES);
+        return trim(html_entity_decode((string) ($GLOBALS['TL_CONFIG'][$name] ?? ''), ENT_QUOTES));
     }
 
     public function hasLicenceKey(): bool
     {
-        return '' !== trim($this->savedToken());
+        return '' !== $this->savedKey();
     }
 
     /**

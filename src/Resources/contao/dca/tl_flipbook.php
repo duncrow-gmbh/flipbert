@@ -533,7 +533,8 @@ class tl_flipbook extends Backend
         }
 
 
-        $license = (string) ($GLOBALS['TL_CONFIG']['license'] ?? '');
+        // getLegacyKey() also finds an old key entered in the duncrow.com field
+        $license = (string) ($GLOBALS['TL_CONFIG']['license'] ?? '') ?: $this->getLicenceService()->getLegacyKey();
 
         // The old flipbert.at registration only runs for installations that
         // still have its key - otherwise the duncrow.com licence above is the
@@ -551,7 +552,7 @@ class tl_flipbook extends Backend
         if ($flipbookId = $dc->activeRecord->flipbook_id)
             $params['flipbookId'] = $flipbookId;
 
-        $server = $GLOBALS['TL_CONFIG']['server'] . '/create';
+        $server = FlipbertLicenceService::LEGACY_SERVER_URL . '/create';
 
         $client = new Client(['timeout' => 10, 'connect_timeout' => 5]);
 
@@ -561,7 +562,7 @@ class tl_flipbook extends Backend
             ]);
         } catch (GuzzleException $exception) {
             // Without the full response body - a server error page would be dumped into the form
-            throw new \Exception(sprintf('Der Flipbook-Server (%s) ist gerade nicht erreichbar oder meldet einen Fehler - bitte später erneut versuchen.', $GLOBALS['TL_CONFIG']['server']), 0, $exception);
+            throw new \Exception(sprintf('Der Flipbook-Server (%s) ist gerade nicht erreichbar oder meldet einen Fehler - bitte später erneut versuchen.', FlipbertLicenceService::LEGACY_SERVER_URL), 0, $exception);
         }
 
         $response = json_decode($response->getBody()->getContents());
@@ -587,7 +588,7 @@ class tl_flipbook extends Backend
             return;
         }
 
-        $server = $GLOBALS['TL_CONFIG']['server'] . '/delete';
+        $server = FlipbertLicenceService::LEGACY_SERVER_URL . '/delete';
 
         $client = new Client(['timeout' => 10, 'connect_timeout' => 5]);
 

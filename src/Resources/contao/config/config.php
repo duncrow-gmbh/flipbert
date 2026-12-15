@@ -27,8 +27,6 @@ if (System::getContainer()
     $GLOBALS['TL_CSS'][] = 'bundles/flipbert/dist/backend.css';
 }
 
-$GLOBALS['TL_CONFIG']['server'] = 'https://flipbert.duncrow.com';
-
 
 
 /**

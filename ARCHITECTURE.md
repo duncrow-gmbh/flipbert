@@ -9,11 +9,16 @@ apart is the single most important thing to understand here.
 | | flipbert.at hosting licence | duncrow.com Licence Studio |
 |---|---|---|
 | **What it gates** | Whether flipbert.at will host/render your flipbook at all | Whether you're allowed to add/edit flipbooks in *this* Contao backend |
-| **Fields** | `tl_settings.license`, `tl_settings.server` | `tl_settings.duncrowLicenceKey` |
+| **Fields** | `tl_settings.license` (server address: `FlipbertLicenceService::LEGACY_SERVER_URL`) | `tl_settings.duncrowLicenceKey` |
 | **How it's checked** | Live HTTP calls to `$server/create`, `$server/delete`, `$server/checkLicenses` (`tl_flipbook.php`'s `createOnServer()`/`deleteOnServer()`, `tl_settings.php`'s `checkLicenses()`) | `src/Licence/` — see §2 below |
 | **Pre-existing?** | Yes - now legacy, only used while `tl_settings.license` is filled | New - the licence for new installations |
 
-The duncrow.com licence always gates adding/editing a flipbook. The
+A valid licence always gates adding/editing a flipbook: the duncrow.com
+one, or - since 2.1.1 - an old flipbert.at key that the old server confirms
+(`LegacyLicenceClient`: `$server/checkLicenses`, same 30-day schedule and
+grace period, no expiry date, no local flipbook limit). A duncrow.com key
+takes precedence if both are entered. An old key is also recognised in the
+duncrow.com field (`FlipbertLicenceService::savedKey()`). The
 flipbert.at calls only run on installations that still have an old key in
 `tl_settings.license`: with that field empty, `createOnServer()` and
 `checkLicenses()` skip the server entirely, and `deleteOnServer()` only
@@ -117,7 +122,7 @@ design is meant to avoid.
 
 | Where | What |
 |---|---|
-| **Required** — `tl_settings` → Flipbook settings → "Duncrow licence key" | Paste the token you received when registering on duncrow.com. Empty = no editing allowed anywhere (existing flipbooks still display fine). |
+| **Required** — `tl_settings` → Flipbook settings → "Duncrow licence key" | Paste the token you received when registering on duncrow.com. Alternatively an old flipbert.at key in "Licence key (old, flipbert.at)". Both empty = no editing allowed anywhere (existing flipbooks still display fine). |
 | Nothing else | The upgrade link comes from the licence token (`upgradeUrl`, set in the licence studio), falling back to `https://duncrow.com`. The public key is already embedded in `FlipbertLicenceService`; the check interval (30 days, `FlipbertLicenceService::CHECK_INTERVAL_DAYS`) is a fixed default. |
 
 ## 4. Testing the licence lifecycle
